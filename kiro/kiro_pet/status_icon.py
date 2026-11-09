@@ -90,9 +90,8 @@ def _render_status_icon(accent: str, dark: bool, count: int) -> NSImage:
             fallback.setLineWidth_(1.4)
             fallback.stroke()
 
-        # Match the other Activities exactly: 8pt background disc, 6pt colour
-        # core. Resolving the disc under the target appearance keeps it dark on
-        # a dark menu bar and light on a light one.
+        # Background-coloured disc behind the dot: white ring in light mode,
+        # dark ring in dark mode.
         NSColor.windowBackgroundColor().setFill()
         NSBezierPath.bezierPathWithOvalInRect_(HALO_RECT).fill()
         render.color(accent).setFill()
