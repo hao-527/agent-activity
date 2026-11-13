@@ -130,26 +130,75 @@ private func harnessIsRunning() -> Bool {
 
 private func whaleArtwork() -> NSImage? {
     guard let url = Bundle.main.url(forResource: "WhaleTemplate", withExtension: "png"),
-          let image = NSImage(contentsOf: url) else { return nil }
+          let source = NSImage(contentsOf: url) else { return nil }
+
+    // 原始素材是「深色鲸鱼 + 白色肚皮/眼睛」。把接近白色的部分抠成透明，
+    // 只保留深色轮廓作为蒙版，之后按菜单栏前景色着色：
+    // 深色菜单栏 → 白鲸（白边），浅色菜单栏 → 黑鲸，肚皮露出菜单栏底色。
+    let width = Int(source.size.width)
+    let height = Int(source.size.height)
+    guard width > 0, height > 0,
+          let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+          ),
+          let context = NSGraphicsContext(bitmapImageRep: rep) else { return source }
+
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = context
+    source.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+    NSGraphicsContext.restoreGraphicsState()
+
+    if let data = rep.bitmapData {
+        let rowBytes = rep.bytesPerRow
+        for y in 0..<height {
+            let row = data + y * rowBytes
+            for x in 0..<width {
+                let pixel = row + x * 4
+                let luminance = (0.299 * Double(pixel[0]) + 0.587 * Double(pixel[1]) + 0.114 * Double(pixel[2])) / 255.0
+                if luminance > 0.72 {
+                    pixel[0] = 0
+                    pixel[1] = 0
+                    pixel[2] = 0
+                    pixel[3] = 0
+                }
+            }
+        }
+    }
+
+    let image = NSImage(size: NSSize(width: width, height: height))
+    image.addRepresentation(rep)
     image.isTemplate = false
     return image
 }
 
-private func activityIcon(state: ActivityState, whale: NSImage?, count: Int, font: NSFont) -> NSImage {
+private func menuBarTint(for button: NSStatusBarButton?) -> NSColor {
+    guard let appearance = button?.effectiveAppearance,
+          let best = appearance.bestMatch(from: [.aqua, .darkAqua]) else {
+        return .labelColor
+    }
+    return best == .darkAqua ? .white : .black
+}
+
+private func activityIcon(state: ActivityState, whale: NSImage?, count: Int, font: NSFont, tint: NSColor) -> NSImage {
     let text = count > 0 ? "\(count)" : ""
     let attrs: [NSAttributedString.Key: Any] = [
         .font: font,
-        .foregroundColor: NSColor.labelColor,
+        .foregroundColor: tint,
     ]
     let textWidth = text.isEmpty ? 0 : (text as NSString).size(withAttributes: attrs).width
     let width = baseWidth + (text.isEmpty ? 0 : badgeGap + textWidth + textPad)
     let image = NSImage(size: NSSize(width: width, height: iconHeight), flipped: false) { _ in
         if let whale {
-            NSColor.labelColor.set()
             let target = NSRect(x: 0, y: 5.1, width: 17.0, height: 12.5)
+            // 原始素材是深色鲸鱼，按菜单栏外观重新着色：
+            // 深色菜单栏（VibrantDark）→ 白鲸（白边），浅色菜单栏 → 黑鲸。
             whale.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1)
+            tint.setFill()
+            target.fill(using: .sourceAtop)
         } else {
-            NSColor.labelColor.setStroke()
+            tint.setStroke()
             let fallback = NSBezierPath(ovalIn: NSRect(x: 0.6, y: 6, width: 16, height: 11))
             fallback.lineWidth = 1.5
             fallback.stroke()
@@ -215,7 +264,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.toolTip = state.detail
         item.button?.setAccessibilityLabel(state.detail)
         let font = item.button?.font ?? NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        item.button?.image = activityIcon(state: state, whale: whale, count: state.count, font: font)
+        item.button?.image = activityIcon(
+            state: state, whale: whale, count: state.count, font: font,
+            tint: menuBarTint(for: item.button)
+        )
         if rebuild { rebuildMenu(state: state) }
     }
 
@@ -261,19 +313,22 @@ if CommandLine.arguments.contains("--render") {
     let output = arguments.firstIndex(of: "--out").flatMap {
         $0 + 1 < arguments.count ? arguments[$0 + 1] : nil
     } ?? "/tmp/deepseek-harness-activity.png"
+    let dark = arguments.contains("--dark")
+    if dark { NSApplication.shared.appearance = NSAppearance(named: .darkAqua) }
     let scale: CGFloat = 8
     let states: [(ActivityState, Int)] = [
         (.stopped, 0), (.unreadable, 0), (.idle, 0), (.working(1), 1), (.waiting(1), 1),
     ]
     let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
     let whale = whaleArtwork()
-    let icons = states.map { activityIcon(state: $0.0, whale: whale, count: $0.1, font: font) }
+    let tint: NSColor = dark ? .white : .black
+    let icons = states.map { activityIcon(state: $0.0, whale: whale, count: $0.1, font: font, tint: tint) }
     let gap: CGFloat = 8
     let cellWidth = (icons.map(\.size.width).max() ?? baseWidth) + gap
     let size = NSSize(width: cellWidth * scale * CGFloat(icons.count),
                       height: iconHeight * scale)
     let sheet = NSImage(size: size, flipped: false) { _ in
-        NSColor.white.setFill()
+        (dark ? NSColor(white: 0.13, alpha: 1) : NSColor.white).setFill()
         NSRect(origin: .zero, size: size).fill()
         for (index, icon) in icons.enumerated() {
             let context = NSGraphicsContext.current!.cgContext
