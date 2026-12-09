@@ -16,6 +16,7 @@ from .config import (
     KIRO_WORKSPACE_STORAGE_DIR,
     SettingsStore,
 )
+from .crew_source import CrewSessionWatcher
 from .events import LogClassifier
 from .notify import Notifier
 from .session_activity import SessionActivityProbe
@@ -53,6 +54,7 @@ class KiroLogMonitor:
             KIRO_WORKSPACE_STORAGE_DIR, KIRO_LEGACY_SESSIONS_DIR, logger
         )
         self.activity_probe = SessionActivityProbe(logger=logger)
+        self.crew = CrewSessionWatcher(logger=logger)
         # Its own jumper: retrying happens on this thread, independent of the UI.
         self.retry = RetryCoordinator(
             config,
@@ -109,6 +111,8 @@ class KiroLogMonitor:
         last_stats_flush = last_scan
         last_work_tick = last_scan
         last_activity_probe = last_scan
+        self._scan_crew(first=True)
+        last_crew_scan = last_scan
         self.publisher.publish(self.aggregator.snapshot(), force=True)
         self.notifier.arm()
         while not self._stop.wait(self.config.poll_interval):
@@ -131,6 +135,10 @@ class KiroLogMonitor:
                 last_title_scan = now_mono
             for path in list(self._cursors):
                 changed = self._read_new(path) or changed
+            if now_mono - last_crew_scan >= self.config.rescan_interval:
+                self._scan_crew()
+                last_crew_scan = now_mono
+            changed = self._poll_crew() or changed
             changed = self._drain_unpaired_outcomes() or changed
             self.retry.tick()
             if now_mono - last_activity_probe >= self.config.activity_probe_interval:
@@ -153,6 +161,29 @@ class KiroLogMonitor:
         self.publisher.publish(self.aggregator.snapshot(), force=True)
         self.stats.flush(force=True)
         self.logger.info("Kiro 日志监控线程停止")
+
+    def _scan_crew(self, first: bool = False) -> None:
+        try:
+            self.crew.discover()
+            if first:
+                self._poll_crew()
+        except Exception as exc:  # a Crew format change must never take the Kiro monitor down
+            self.logger.warning("扫描 Kiro Crew 会话失败: %s", exc)
+
+    def _poll_crew(self) -> bool:
+        try:
+            pairs = self.crew.poll()
+        except Exception as exc:
+            self.logger.warning("读取 Kiro Crew 会话失败: %s", exc)
+            return False
+        changed = False
+        for event, notify in pairs:
+            # Crew events bypass retry: auto-retry drives the Kiro IDE window.
+            changed = self.aggregator.process(event) or changed
+            if notify:
+                self.notifier.handle(event)
+                self.stats.record(event)
+        return changed
 
     def _probe_activity(self) -> bool:
         """Retire sessions Kiro's own archive reports as finished.

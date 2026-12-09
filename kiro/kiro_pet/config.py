@@ -60,6 +60,8 @@ KIRO_LEGACY_SESSIONS_DIR = (
 # authoritative "is this session still running" repair signal.
 KIRO_SESSION_ARCHIVE_DIR = HOME / ".kiro" / "sessions"
 KIRO_BUNDLE_ID = "dev.kiro.desktop"
+KIROCREW_BUNDLE_ID = "com.amazon.kiro.crew"
+CREW_HOME = HOME / ".kiro" / "crew"
 LAUNCHD_LABEL = "com.kiro-desktop-pet"
 # Older personal labels to clean up on install; empty for public builds.
 LEGACY_LAUNCHD_LABELS: tuple[str, ...] = ()

@@ -6,7 +6,7 @@ on disk after Kiro quits, so the log count alone never drops to zero.
 from __future__ import annotations
 import time
 from AppKit import NSRunningApplication, NSWorkspace
-from .config import KIRO_BUNDLE_ID
+from .config import KIRO_BUNDLE_ID, KIROCREW_BUNDLE_ID
 
 _FALLBACK_NAMES = ("Kiro",)
 
@@ -33,8 +33,10 @@ def kiro_running(bundle_id: str = KIRO_BUNDLE_ID) -> bool:
     if cached is not None:
         return cached
     try:
-        if NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle_id):
-            return _store("running", True)
+        # Kiro Crew counts as "Kiro is up": its sessions feed the same pet.
+        for candidate in (bundle_id, KIROCREW_BUNDLE_ID):
+            if NSRunningApplication.runningApplicationsWithBundleIdentifier_(candidate):
+                return _store("running", True)
     except Exception:
         pass
     try:

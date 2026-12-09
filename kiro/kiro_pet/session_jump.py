@@ -22,6 +22,7 @@ import time
 from urllib.parse import unquote, urlparse
 
 from . import presence
+from .crew_source import crew_jump_target
 from .config import AppConfig, KIRO_BUNDLE_ID, KIRO_WORKSPACE_STORAGE_DIR
 from .keys import FLAG_COMMAND, FLAG_OPTION, KeyPoster
 
@@ -246,6 +247,17 @@ class SessionJumper:
         ``activate=False`` keeps Kiro in the background: keys are posted to its
         pid, which needs no frontmost app, so whatever the user is typing in
         stays focused. Only used by auto-retry."""
+        crew_url = crew_jump_target(session_id)
+        if crew_url:
+            self.logger.info("跳转到 Kiro Crew 会话：%s", crew_url)
+            if not activate:
+                return False
+            try:
+                subprocess.run(["/usr/bin/open", crew_url], timeout=10, check=False)
+                return True
+            except (OSError, subprocess.SubprocessError) as exc:
+                self.logger.warning("打开 Kiro Crew 失败: %s", exc)
+                return False
         plan = self.plan(session_id)
         if activate:
             self._focus_window(plan.workspace)
